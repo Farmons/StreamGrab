@@ -24,7 +24,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.11.1'
-          cache-provider: true
+          cache-disabled: true
 
       - name: Unpack project
         run: unzip -q StreamGrab.zip -d src
