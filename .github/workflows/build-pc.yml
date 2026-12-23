@@ -1,0 +1,65 @@
+name: Build PC
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - StreamGrab-PC.zip
+      - .github/workflows/build-pc.yml
+
+permissions:
+  contents: write
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Unpack
+        shell: pwsh
+        run: |
+          Expand-Archive -Path StreamGrab-PC.zip -DestinationPath pc
+          if (Test-Path StreamGrab.zip) {
+            Expand-Archive -Path StreamGrab.zip -DestinationPath android
+            $ui = 'android/app/src/main/assets/index.html'
+            if (Test-Path $ui) { Copy-Item $ui pc/assets/index.html -Force }
+          }
+          "BUILD_NUM = $env:GITHUB_RUN_NUMBER`nREPO = `"$env:GITHUB_REPOSITORY`"" | Set-Content -Encoding utf8 pc/build_info.py
+
+      - name: Install
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller "pywebview>=5.3" yt-dlp yt-dlp-ejs imageio-ffmpeg mutagen pycryptodomex brotli websockets certifi
+
+      - name: Get Deno (needed for YouTube)
+        shell: pwsh
+        run: |
+          try {
+            Invoke-WebRequest -Uri https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip -OutFile deno.zip
+            Expand-Archive deno.zip -DestinationPath deno
+            Copy-Item deno/deno.exe pc/deno.exe
+          } catch { Write-Host "Deno not downloaded: $_" }
+
+      - name: Build exe
+        shell: pwsh
+        working-directory: pc
+        run: |
+          $pi = @('--onefile','--noconsole','--name','StreamGrab-PC','--collect-all','webview','--collect-all','pythonnet','--collect-all','clr_loader','--collect-all','yt_dlp','--collect-all','yt_dlp_ejs','--collect-all','imageio_ffmpeg','--add-data','assets;assets','--hidden-import','build_info')
+          if (Test-Path deno.exe) { $pi += @('--add-binary','deno.exe;.') }
+          python -m PyInstaller @pi main.py
+          if (-not (Test-Path dist/StreamGrab-PC.exe)) { throw 'exe was not built' }
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $n = $env:GITHUB_RUN_NUMBER
+          Copy-Item pc/dist/StreamGrab-PC.exe "StreamGrab-PC-$n.exe"
+          gh release create "pc-$n" "StreamGrab-PC-$n.exe" --title "StreamGrab PC build-$n" --notes "Windows" --target $env:GITHUB_SHA --latest=false
